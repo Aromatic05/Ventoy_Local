@@ -77,15 +77,22 @@ is_ventoy_hook_finished() {
 }
 
 set_ventoy_hook_finish() {
+    if [ "$VTOY_DM_FAILED" = "1" ] || [ -e "$VTOY_PATH/ventoy_dm_failed" ]; then
+        vtlog "skip hook_finish because device-mapper setup failed"
+        return 1
+    fi
+
     echo 'Y' > $VTOY_PATH/hook_finish
 
-    if [ -f /ventoy/ventoy_iso_part_dm_cmd ]; then
+    if [ -f "$VTOY_PATH/ventoy_iso_part_dm_cmd" ]; then
         echo "### create iso part raw dm" >> $VTLOG
-        $CAT $VTOY_PATH/ventoy_raw_table >> $VTLOG
+        $CAT "$VTOY_PATH/ventoy_raw_table" >> $VTLOG
         echo "### iso part dm cmd" >> $VTLOG
-        $CAT /ventoy/ventoy_iso_part_dm_cmd >> $VTLOG        
-        $BUSYBOX_PATH/sh /ventoy/ventoy_iso_part_dm_cmd >>$VTLOG 2>&1        
-        $BUSYBOX_PATH/mv /ventoy/ventoy_iso_part_dm_cmd  /ventoy/ventoy_iso_part_dm_cmd_bk
+        $CAT "$VTOY_PATH/ventoy_iso_part_dm_cmd" >> $VTLOG
+        if ! $BUSYBOX_PATH/sh "$VTOY_PATH/ventoy_iso_part_dm_cmd" >>$VTLOG 2>&1; then
+            vtlog "failed to create the raw partition mapper; main Ventoy mapper remains available"
+        fi
+        $BUSYBOX_PATH/mv "$VTOY_PATH/ventoy_iso_part_dm_cmd" "$VTOY_PATH/ventoy_iso_part_dm_cmd_bk"
     fi
 }
 
@@ -102,9 +109,18 @@ get_ventoy_disk_name() {
     fi
 }
 
-# Packed ventoy_os_param: GUID (16), checksum (1), disk GUID (16), disk size (8).
+# Packed ventoy_os_param: VLNK source partition ID is vtoy_reserved[12..13].
 get_ventoy_iso_part_id() {
-    $BUSYBOX_PATH/hexdump -n 2 -s 41 -e '1/2 "%u"' "$VTOY_PATH/ventoy_os_param"
+    if [ "$VTOY_VLNK_BOOT" = "01" ]; then
+        # A zero field is a legacy os_param; retain its historical source partition.
+        vtIsoSourcePartId=$($BUSYBOX_PATH/hexdump -n 2 -s 461 -e '1/2 "%u"' "$VTOY_PATH/ventoy_os_param")
+        case "$vtIsoSourcePartId" in
+            ""|0) echo 2 ;;
+            *) echo "$vtIsoSourcePartId" ;;
+        esac
+    else
+        $BUSYBOX_PATH/hexdump -n 2 -s 41 -e '1/2 "%u"' "$VTOY_PATH/ventoy_os_param"
+    fi
 }
 
 get_ventoy_iso_part_device() {
@@ -272,20 +288,46 @@ create_ventoy_device_mapper() {
         vtlog "device-mapper module check success"
     else
         vterr "Error: no dm module avaliable"
+        return 1
     fi
-    
-    $VTOY_PATH/tool/vtoydm -p -f $VTOY_PATH/ventoy_image_map -d $1 > $VTOY_PATH/ventoy_dm_table
-    $VTOY_PATH/tool/vtoydm -r -f $VTOY_PATH/ventoy_image_map -d $1 > $VTOY_PATH/ventoy_raw_table    
+
+    if ! $VTOY_PATH/tool/vtoydm -p -f $VTOY_PATH/ventoy_image_map -d "$1" > $VTOY_PATH/ventoy_dm_table; then
+        vtlog "vtoydm failed to generate the Ventoy device-mapper table"
+        return 1
+    fi
+    if ! [ -s $VTOY_PATH/ventoy_dm_table ]; then
+        vtlog "vtoydm generated an empty Ventoy device-mapper table"
+        return 1
+    fi
+
+    if ! $VTOY_PATH/tool/vtoydm -r -f $VTOY_PATH/ventoy_image_map -d "$1" > $VTOY_PATH/ventoy_raw_table; then
+        vtlog "vtoydm failed to generate the raw partition table"
+        return 1
+    fi
+    if ! [ -s $VTOY_PATH/ventoy_raw_table ]; then
+        vtlog "vtoydm generated an empty raw partition table"
+        return 1
+    fi
+
+    if ! printf '%s && echo 1 > %s\n' "$VT_DM_BIN create VentoyPart $VTOY_PATH/ventoy_raw_table" "$VTOY_PATH/ventoy_raw_dm_done" > "$VTOY_PATH/ventoy_iso_part_dm_cmd"; then
+        vtlog "failed to prepare the raw partition mapper command"
+        return 1
+    fi
 
     if [ -z "$2" ]; then
         $VT_DM_BIN create ventoy $VTOY_PATH/ventoy_dm_table >>$VTLOG 2>&1
     else
         $VT_DM_BIN "$2" create ventoy $VTOY_PATH/ventoy_dm_table >>$VTLOG 2>&1
     fi
+    vtDmStatus=$?
+    if [ $vtDmStatus -ne 0 ]; then
+        vtlog "dmsetup failed to create the Ventoy mapper (status $vtDmStatus)"
+        $BUSYBOX_PATH/rm -f "$VTOY_PATH/ventoy_iso_part_dm_cmd"
+        return $vtDmStatus
+    fi
 
     RAWDISKNAME=$($HEAD -n1 $VTOY_PATH/ventoy_raw_table | $AWK '{print $4}')    
-    echo "$VT_DM_BIN create  VentoyPart  $VTOY_PATH/ventoy_raw_table"  >  /ventoy/ventoy_iso_part_dm_cmd
-    echo "echo 1 > $VTOY_PATH/ventoy_raw_dm_done"                      >> /ventoy/ventoy_iso_part_dm_cmd
+    return 0
 }
 
 create_ventoy_loop_device_mapper() {
@@ -330,20 +372,46 @@ create_ventoy_wrapper_device_mapper() {
         vtlog "device-mapper module check success"
     else
         vterr "Error: no dm module avaliable"
+        return 1
     fi
     
-    $VTOY_PATH/tool/vtoydm -w -f $VTOY_PATH/ventoy_image_map -d $1 > $VTOY_PATH/ventoy_dm_table
+    if ! $VTOY_PATH/tool/vtoydm -w -f $VTOY_PATH/ventoy_image_map -d "$1" > $VTOY_PATH/ventoy_dm_table; then
+        vtlog "vtoydm failed to generate the wrapper device-mapper table"
+        return 1
+    fi
+    if ! [ -s $VTOY_PATH/ventoy_dm_table ]; then
+        vtlog "vtoydm generated an empty wrapper device-mapper table"
+        return 1
+    fi
     
     VT_LOOP_DEV=$(losetup -f)
-    losetup $VT_LOOP_DEV /ventoy/dmwrapper.bin
-    $SED "s#/dev/loop0#$VT_LOOP_DEV#" -i $VTOY_PATH/ventoy_dm_table
+    if [ -z "$VT_LOOP_DEV" ]; then
+        vtlog "no free loop device is available for the wrapper mapper"
+        return 1
+    fi
+    if ! losetup "$VT_LOOP_DEV" /ventoy/dmwrapper.bin; then
+        vtlog "failed to attach the wrapper loop device $VT_LOOP_DEV"
+        return 1
+    fi
+    if ! $SED "s#/dev/loop0#$VT_LOOP_DEV#" -i $VTOY_PATH/ventoy_dm_table; then
+        vtlog "failed to update the wrapper mapper table"
+        losetup -d "$VT_LOOP_DEV" >>$VTLOG 2>&1
+        return 1
+    fi
 
 
     if [ -z "$2" ]; then
         $VT_DM_BIN create ventoy $VTOY_PATH/ventoy_dm_table >>$VTLOG 2>&1
     else
         $VT_DM_BIN "$2" create ventoy $VTOY_PATH/ventoy_dm_table >>$VTLOG 2>&1
-    fi    
+    fi
+    vtDmStatus=$?
+    if [ $vtDmStatus -ne 0 ]; then
+        vtlog "dmsetup failed to create the wrapper mapper (status $vtDmStatus)"
+        losetup -d "$VT_LOOP_DEV" >>$VTLOG 2>&1
+        return $vtDmStatus
+    fi
+    return 0
 }
 
 create_persistent_device_mapper() {
@@ -632,7 +700,8 @@ ventoy_udev_disk_common_hook() {
     if create_ventoy_device_mapper "/dev/$VTDISK" $VTRWMOD; then
         vtlog "==== create ventoy device mapper success ===="
     else
-        vtlog "==== create ventoy device mapper failed ===="
+        vtDmStatus=$?
+        vtlog "==== create ventoy device mapper failed (status $vtDmStatus) ===="
         
         $SLEEP 3
         
@@ -648,10 +717,16 @@ ventoy_udev_disk_common_hook() {
         if create_ventoy_device_mapper "/dev/$VTDISK" $VTRWMOD; then
             vtlog "==== create ventoy device mapper success after retry ===="
         else
-            vtlog "==== create ventoy device mapper failed after retry ===="
-            return
+            vtDmStatus=$?
+            vtlog "==== create ventoy device mapper failed after retry (status $vtDmStatus) ===="
+            VTOY_DM_FAILED=1
+            echo "$vtDmStatus" > "$VTOY_PATH/ventoy_dm_failed"
+            return $vtDmStatus
         fi
     fi
+
+    $BUSYBOX_PATH/rm -f "$VTOY_PATH/ventoy_dm_failed"
+    VTOY_DM_FAILED=0
     
     if [ "$2" = "noreplace" ]; then
         vtlog "no need to replace block device"
@@ -678,7 +753,8 @@ ventoy_create_wrapper_dm() {
     if create_ventoy_wrapper_device_mapper "/dev/$VTDISK" $VTRWMOD; then
         vtlog "==== create wrapper ventoy device mapper success ===="
     else
-        vtlog "==== create wrapper ventoy device mapper failed ===="
+        vtDmStatus=$?
+        vtlog "==== create wrapper ventoy device mapper failed (status $vtDmStatus) ===="
         
         $SLEEP 3
         
@@ -694,10 +770,16 @@ ventoy_create_wrapper_dm() {
         if create_ventoy_wrapper_device_mapper "/dev/$VTDISK" $VTRWMOD; then
             vtlog "==== create wrapper ventoy device mapper success after retry ===="
         else
-            vtlog "==== create wrapper ventoy device mapper failed after retry ===="
-            return
+            vtDmStatus=$?
+            vtlog "==== create wrapper ventoy device mapper failed after retry (status $vtDmStatus) ===="
+            VTOY_DM_FAILED=1
+            echo "$vtDmStatus" > "$VTOY_PATH/ventoy_dm_failed"
+            return $vtDmStatus
         fi
     fi
+
+    $BUSYBOX_PATH/rm -f "$VTOY_PATH/ventoy_dm_failed"
+    VTOY_DM_FAILED=0
     
     if [ "$2" = "noreplace" ]; then
         vtlog "no need to replace block device"
