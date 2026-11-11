@@ -506,7 +506,11 @@ grub_cmd_extra_initrd_append (grub_command_t cmd __attribute__ ((unused)),
         return 1;
     }
 
-    if (grub_strstr(argv[0], ".ko"))
+    if (ventoy_check_file_exist("%s", argv[0]))
+    {
+        suffix = "";
+    }
+    else if (grub_strstr(argv[0], ".ko"))
     {
         if (ventoy_check_file_exist("%s", argv[0]))
         {
@@ -580,6 +584,8 @@ grub_cmd_extra_initrd_reset (grub_command_t cmd __attribute__ ((unused)),
     }
 
     grub_memset(ventoy_extra_initrd_list, 0, sizeof(ventoy_extra_initrd_list));
+    ventoy_extra_initrd_num = 0;
+    ventoy_initrd_called = 0;
 
     return 0;
 }
