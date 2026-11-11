@@ -3190,6 +3190,42 @@ int ventoy_has_efi_eltorito(grub_file_t file, grub_uint32_t sector)
     return 0;
 }
 
+/*
+ * For VLNK, vtoy_disk_part_id identifies the target image partition.
+ * Keep the partition containing the VLNK/source file separately.
+ */
+static grub_uint16_t ventoy_get_iso_source_part_id(void)
+{
+    const char *iso_part;
+    char *device_name = NULL;
+    grub_device_t device = NULL;
+    grub_uint16_t part_id = 0;
+
+    iso_part = ventoy_get_env("vtoy_iso_part");
+    if (!iso_part)
+    {
+        goto end;
+    }
+
+    device_name = grub_file_get_device_name(iso_part);
+    if (!device_name)
+    {
+        goto end;
+    }
+
+    device = grub_device_open(device_name);
+    if (device && device->disk && device->disk->partition)
+    {
+        part_id = (grub_uint16_t)(device->disk->partition->number + 1);
+    }
+
+end:
+    check_free(device_name, grub_free);
+    check_free(device, grub_device_close);
+    grub_errno = GRUB_ERR_NONE;
+    return part_id;
+}
+
 void ventoy_fill_os_param(grub_file_t file, ventoy_os_param *param)
 {
     char *pos;
@@ -3199,6 +3235,7 @@ void ventoy_fill_os_param(grub_file_t file, ventoy_os_param *param)
     grub_uint32_t i;
     grub_uint8_t  chksum = 0;
     grub_disk_t   disk;
+    grub_uint16_t iso_part_id;
 
     disk = file->device->disk;
     grub_memcpy(&param->guid, &g_ventoy_guid, sizeof(ventoy_guid));
@@ -3255,6 +3292,14 @@ void ventoy_fill_os_param(grub_file_t file, ventoy_os_param *param)
     /* ventoy_disk_signature used for vlnk */
     param->vtoy_reserved[6] = file->vlnk;
     grub_memcpy(param->vtoy_reserved + 7, g_ventoy_part_info->MBR.BootCode + 0x1b8, 4);
+    param->vtoy_reserved[12] = 0;
+    param->vtoy_reserved[13] = 0;
+    if (file->vlnk)
+    {
+        iso_part_id = ventoy_get_iso_source_part_id();
+        param->vtoy_reserved[12] = (grub_uint8_t)(iso_part_id & 0xFF);
+        param->vtoy_reserved[13] = (grub_uint8_t)(iso_part_id >> 8);
+    }
 
     /* calculate checksum */
     for (i = 0; i < sizeof(ventoy_os_param); i++)

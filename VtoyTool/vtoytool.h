@@ -109,6 +109,7 @@ typedef struct ventoy_os_param
     uint64_t  vtoy_img_location_addr;
     uint32_t  vtoy_img_location_len;
 
+    /* vtoy_reserved[12..13]: VLNK source partition ID (little-endian). */
     uint8_t  vtoy_reserved[32];     // Internal use by ventoy
 
     uint8_t   vtoy_disk_signature[4];

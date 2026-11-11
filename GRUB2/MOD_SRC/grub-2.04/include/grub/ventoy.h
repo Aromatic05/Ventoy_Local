@@ -126,6 +126,7 @@ typedef struct ventoy_os_param
      * vtoy_reserved[6]: vtoy_vlnk
      * vtoy_reserved[7~10]: vtoy_disk_sig[4] used for vlnk
      * vtoy_reserved[11]: vtoy_win_uefi_max_res
+     * vtoy_reserved[12~13]: vtoy_iso_part_id, source partition used for VLNK
      *
      */
     grub_uint8_t   vtoy_reserved[32];    // Internal use by ventoy
