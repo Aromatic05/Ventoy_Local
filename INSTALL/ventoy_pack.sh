@@ -76,8 +76,8 @@ fi
 
 
 cd ../IMG
-sh mkcpio.sh
 sh mkloopex.sh
+sh mkcpio.sh
 cd -
 
 cd ../Unix

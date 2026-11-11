@@ -30,13 +30,13 @@ if [ "$vtdiskname" = "unknown" ]; then
     exit 0
 fi
 
-ventoy_extract_vtloopex ${vtdiskname}2  dragora
+ventoy_extract_vtloopex dragora
 vtLoopExDir=$VTOY_PATH/vtloopex/dragora/vtloopex
 $BUSYBOX_PATH/xz -d  $vtLoopExDir/dm-mod/$(uname -r)/64/dm-mod.ko.xz
 $BUSYBOX_PATH/insmod $vtLoopExDir/dm-mod/$(uname -r)/64/dm-mod.ko
 
 
-ventoy_udev_disk_common_hook "${vtdiskname#/dev/}2" "noreplace"
+ventoy_udev_disk_common_hook "${vtdiskname#/dev/}" "noreplace"
 
 PATH=$VTPATH_OLD
 

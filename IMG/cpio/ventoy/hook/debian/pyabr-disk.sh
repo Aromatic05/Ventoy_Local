@@ -84,7 +84,7 @@ modprobe cuse
 vtKver=$(uname -r)
 ventoy_os_install_dmsetup_by_fuse $vtdiskname $vtKver
 
-ventoy_udev_disk_common_hook "${vtdiskname#/dev/}2" "noreplace"
+ventoy_udev_disk_common_hook "${vtdiskname#/dev/}" "noreplace"
 
 PATH=$VTPATH_OLD
 

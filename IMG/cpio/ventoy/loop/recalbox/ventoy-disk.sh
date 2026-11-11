@@ -40,7 +40,7 @@ if [ -f $VTOY_PATH/modules/dm-mod.ko ]; then
     insmod $VTOY_PATH/modules/dm-mod.ko
 fi
 
-ventoy_udev_disk_common_hook "${vtdiskname#/dev/}2" "noreplace"
+ventoy_udev_disk_common_hook "${vtdiskname#/dev/}" "noreplace"
 
 ventoy_create_dev_ventoy_part
 

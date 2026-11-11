@@ -38,7 +38,7 @@ ventoy_os_install_dmsetup_by_ko() {
         vtBit=32
     fi
     
-    ventoy_extract_vtloopex $1  kerio
+    ventoy_extract_vtloopex kerio
     vtLoopExDir=$VTOY_PATH/vtloopex/kerio/vtloopex
     
     if [ -e $vtLoopExDir/dm-mod/$vtVer/$vtBit/dm-mod.ko.xz ]; then
@@ -57,14 +57,10 @@ if [ "$vtdiskname" = "unknown" ]; then
     exit 0
 fi
 
-if echo $vtdiskname | $EGREP -q "nvme|mmc|nbd"; then
-    ventoy_os_install_dmsetup_by_ko "${vtdiskname}p2"
-else
-    ventoy_os_install_dmsetup_by_ko "${vtdiskname}2"
-fi
+ventoy_os_install_dmsetup_by_ko
 
 
-ventoy_udev_disk_common_hook "${vtdiskname#/dev/}2" "noreplace"
+ventoy_udev_disk_common_hook "${vtdiskname#/dev/}" "noreplace"
 
 blkdev_num=$($VTOY_PATH/tool/dmsetup ls | grep ventoy | sed 's/.*(\([0-9][0-9]*\),.*\([0-9][0-9]*\).*/\1:\2/')
 vtDM=$(ventoy_find_dm_id ${blkdev_num})

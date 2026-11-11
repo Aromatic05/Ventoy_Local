@@ -27,5 +27,6 @@ if [ "$vtdisk" = "unknown" ]; then
     $BUSYBOX_PATH/nohup $VTOY_PATH/tool/inotifyd $vtHook  /dev:n  2>&-  & 
 else
     vtlog "... $vtdisk already exist ..."
-    $BUSYBOX_PATH/sh $vtHook n /dev "${vtdisk#/dev/}2"
+    vtIsoPartDevice=$(get_ventoy_iso_part_device "$vtdisk")
+    $BUSYBOX_PATH/sh $vtHook n /dev "${vtIsoPartDevice#/dev/}"
 fi

@@ -108,13 +108,7 @@ get_ventoy_iso_part_id() {
 }
 
 get_ventoy_iso_part_device() {
-    vtIsoDisk=$1
-    vtIsoPartId=$(get_ventoy_iso_part_id)
-    if echo "$vtIsoDisk" | $EGREP -q "nvme|mmc|nbd"; then
-        echo "${vtIsoDisk}p${vtIsoPartId}"
-    else
-        echo "${vtIsoDisk}${vtIsoPartId}"
-    fi
+    ventoy_diskname_to_partname "$1" "$(get_ventoy_iso_part_id)"
 }
 
 get_ventoy_iso_name() {
@@ -155,10 +149,12 @@ check_usb_disk_ready() {
 }
 
 not_ventoy_disk() {
-    if echo $1 | $EGREP -q "nvme.*p$|mmc.*p$|nbd.*p$"; then
-        vtDiskName=${1:0:-1}
-    else
-        vtDiskName=$1
+    vtDiskName=$(ventoy_partname_to_diskname "$1")
+
+    # Udev may report other partitions of the same disk first.
+    # Only the partition containing the image may activate this hook.
+    if [ "/dev/${1##*/}" != "$(get_ventoy_iso_part_device "/dev/$vtDiskName")" ]; then
+        return 0
     fi
 
     if [ "$VTOY_VLNK_BOOT" = "01" ]; then
@@ -602,24 +598,29 @@ ventoy_create_persistent_link() {
 }
 
 ventoy_partname_to_diskname() {
-    vtPartDisk=$(echo "$1" | $SED 's/[0-9][0-9]*$//')
-    if echo "$vtPartDisk" | $EGREP -q 'nvme.*p$|mmc.*p$|nbd.*p$'; then
-        echo "${vtPartDisk%p}"
+    vtPartName=${1##*/}
+    if [ -e "/sys/class/block/$vtPartName/partition" ] || echo "$vtPartName" | $EGREP -q '^(nvme|mmc|nbd|loop|md|dm-).+p[0-9]+$|^(sd|hd|vd|xvd)[a-z]+[0-9]+$'; then
+        vtPartDisk=$(echo "$vtPartName" | $SED 's/[0-9][0-9]*$//')
+        if echo "$vtPartDisk" | $EGREP -q '[0-9]p$'; then
+            echo "${vtPartDisk%p}"
+        else
+            echo "$vtPartDisk"
+        fi
     else
-        echo "$vtPartDisk"
+        echo "$vtPartName"
     fi
 }
 
 ventoy_diskname_to_partname() {
-    if echo $1 | $EGREP -q "nvme.*p[0-9]$|mmc.*p[0-9]$|nbd.*p[0-9]$"; then
-        echo -n "${1}p$2"
-    else
-        echo -n "${1}$2"
-    fi
+    case "$1" in
+        *[0-9]) echo -n "${1}p$2" ;;
+        *) echo -n "${1}$2" ;;
+    esac
 }
 
 ventoy_udev_disk_common_hook() {
     VTDISK=$(ventoy_partname_to_diskname "$1")
+    vtIsoPartDevice=$(get_ventoy_iso_part_device "/dev/$VTDISK")
     
     if [ -e /vtoy/vtoy ]; then
         VTRWMOD=""
@@ -655,7 +656,7 @@ ventoy_udev_disk_common_hook() {
     if [ "$2" = "noreplace" ]; then
         vtlog "no need to replace block device"
     else
-        ventoy_copy_device_mapper "/dev/$1"
+        ventoy_copy_device_mapper "$vtIsoPartDevice"
     fi
 
     if [ -f $VTOY_PATH/ventoy_persistent_map ]; then
@@ -786,28 +787,24 @@ ventoy_create_chromeos_ventoy_part() {
 }
 
 is_inotify_ventoy_part() {
-    if echo $1 | $GREP -q "2$"; then
-        if ! [ -e /sys/block/$1 ]; then
-            if [ -e /sys/class/block/$1 ]; then
-                if echo $1 | $EGREP -q "nvme|mmc|nbd"; then
-                    vtShortName=${1:0:-2}
-                else
-                    vtShortName=${1:0:-1}
-                fi
-                
-                if [ -e /dev/$vtShortName ]; then
-                    if [ "$VTOY_VLNK_BOOT" = "01" ]; then
-                        vtOrgDiskName=$($VTOY_PATH/tool/vtoydump -t $VTOY_PATH/ventoy_os_param)
-                        [ "$vtOrgDiskName" = "/dev/$vtShortName" ]
-                    else
-                        $VTOY_PATH/tool/vtoydump -f $VTOY_PATH/ventoy_os_param -c $vtShortName
-                    fi
-                    return
-                fi
+    if ! [ -e /sys/block/$1 ] && [ -e /sys/class/block/$1 ]; then
+        vtShortName=$(ventoy_partname_to_diskname "$1")
+
+        if [ -e /dev/$vtShortName ]; then
+            vtIsoPartDevice=$(get_ventoy_iso_part_device "/dev/$vtShortName")
+            if [ "$1" != "${vtIsoPartDevice#/dev/}" ]; then
+                return 1
             fi
+            if [ "$VTOY_VLNK_BOOT" = "01" ]; then
+                vtOrgDiskName=$($VTOY_PATH/tool/vtoydump -t $VTOY_PATH/ventoy_os_param)
+                [ "$vtOrgDiskName" = "/dev/$vtShortName" ]
+            else
+                $VTOY_PATH/tool/vtoydump -f $VTOY_PATH/ventoy_os_param -c $vtShortName
+            fi
+            return
         fi
     fi
-    
+
     [ "1" = "0" ]
 }
 
@@ -831,20 +828,10 @@ ventoy_swap_device() {
 }
 
 ventoy_extract_vtloopex() {
-    vtCurPwd=$PWD
-    $BUSYBOX_PATH/mkdir -p $VTOY_PATH/partmnt $VTOY_PATH/vtloopex
-    $BUSYBOX_PATH/mount -o ro -t vfat $1  $VTOY_PATH/partmnt
-    cd $VTOY_PATH/vtloopex
-    $CAT $VTOY_PATH/partmnt/ventoy/vtloopex.cpio | $BUSYBOX_PATH/cpio -idm >> $VTLOG 2>&1
-    $BUSYBOX_PATH/umount $VTOY_PATH/partmnt
-    $BUSYBOX_PATH/rm -rf $VTOY_PATH/partmnt    
-
-    if [ -n "$2" ]; then
-        cd $VTOY_PATH/vtloopex/$2/
-        $BUSYBOX_PATH/tar -xJf vtloopex.tar.xz
+    vtVtloopexDir="$VTOY_PATH/vtloopex/$1"
+    if [ -f "$vtVtloopexDir/vtloopex.tar.xz" ]; then
+        $BUSYBOX_PATH/tar -xJf "$vtVtloopexDir/vtloopex.tar.xz" -C "$vtVtloopexDir" >> $VTLOG 2>&1
     fi
-    
-    cd $vtCurPwd
 }
 
 ventoy_check_install_module_xz() {

@@ -50,14 +50,11 @@ if ! [ -b $vtdiskname ]; then
     $BUSYBOX_PATH/mknod -m 0660 $vtdiskname b $blkdev
 fi
 
-if ! [ -b "${vtdiskname}1" ]; then
-    blkdev=$($CAT /sys/class/block/${vtshortdev}1/dev | $SED 's/:/ /g')
-    $BUSYBOX_PATH/mknod -m 0660 "${vtdiskname}1" b $blkdev
+vtIsoPartDevice=$(get_ventoy_iso_part_device "$vtdiskname")
+vtIsoPartName=${vtIsoPartDevice#/dev/}
+if ! [ -b "$vtIsoPartDevice" ]; then
+    blkdev=$($CAT /sys/class/block/$vtIsoPartName/dev | $SED 's/:/ /g')
+    $BUSYBOX_PATH/mknod -m 0660 "$vtIsoPartDevice" b $blkdev
 fi
 
-if ! [ -b "${vtdiskname}2" ]; then
-    blkdev=$($CAT /sys/class/block/${vtshortdev}2/dev | $SED 's/:/ /g')
-    $BUSYBOX_PATH/mknod -m 0660 "${vtdiskname}2" b $blkdev
-fi
-
-$BUSYBOX_PATH/sh $VTOY_PATH/hook/vine/udev_disk_hook.sh "${vtdiskname#/dev/}2"
+$BUSYBOX_PATH/sh $VTOY_PATH/hook/vine/udev_disk_hook.sh "$vtIsoPartName"

@@ -23,4 +23,5 @@ vtHook=$($CAT $VTOY_PATH/inotifyd-hook-script.txt)
 
 vtdisk=$(get_ventoy_disk_name)
 vtlog "... $vtdisk already exist ..."
-$BUSYBOX_PATH/sh $vtHook n /dev "${vtdisk#/dev/}2"    
+vtIsoPartDevice=$(get_ventoy_iso_part_device "$vtdisk")
+$BUSYBOX_PATH/sh $vtHook n /dev "${vtIsoPartDevice#/dev/}"

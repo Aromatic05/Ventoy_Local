@@ -42,16 +42,16 @@ fi
 #   3. unmount and delete the squashfs file
 #
 
-MDEV="${vtdiskname#/dev/}2"
+MDEV=$(get_ventoy_iso_part_device "$vtdiskname")
 
-vtoydm -i -f $VTOY_PATH/ventoy_image_map -d /dev/${MDEV:0:-1} > $VTOY_PATH/iso_file_list
+vtoydm -i -f $VTOY_PATH/ventoy_image_map -d "$vtdiskname" > $VTOY_PATH/iso_file_list
 
 vtLine=$(grep '[-][-] modloop-lts ' $VTOY_PATH/iso_file_list)
 sector=$(echo $vtLine | awk '{print $(NF-1)}')
 length=$(echo $vtLine | awk '{print $NF}')
 
 echo -n "Mounting boot media, please wait ......"
-vtoydm -e -f $VTOY_PATH/ventoy_image_map -d /dev/${MDEV:0:-1} -s $sector -l $length -o /vt_modloop
+vtoydm -e -f $VTOY_PATH/ventoy_image_map -d "$vtdiskname" -s $sector -l $length -o /vt_modloop
 echo "done"
 
 mkdir -p $VTOY_PATH/mnt
@@ -72,7 +72,7 @@ insmod $KoModPath
 umount $VTOY_PATH/mnt
 rm -f /vt_modloop
 
-ventoy_udev_disk_common_hook "$MDEV" "noreplace"
+ventoy_udev_disk_common_hook "${MDEV#/dev/}" "noreplace"
 
 # OK finish
 set_ventoy_hook_finish

@@ -54,6 +54,13 @@ if [ "$VTOY_BREAK_LEVEL" = "01" ] || [ "$VTOY_BREAK_LEVEL" = "11" ]; then
     exec $BUSYBOX_PATH/sh
 fi
 
+if [ -e "$VTOY_PATH/vtloopex.cpio" ]; then
+    echo "extract vtloopex cpio ..." >> $VTLOG
+    $BUSYBOX_PATH/mkdir -p "$VTOY_PATH/vtloopex"
+    (cd "$VTOY_PATH/vtloopex" && $BUSYBOX_PATH/cpio -idm < "$VTOY_PATH/vtloopex.cpio") >> $VTLOG 2>&1
+    $BUSYBOX_PATH/rm -f "$VTOY_PATH/vtloopex.cpio"
+fi
+
 if echo $vtcmdline | grep -q 'rdinit=/vtoy/vtoy'; then
     echo "handover to init_loop" >>$VTLOG
     rm -f /xxxx /vtoyxrc

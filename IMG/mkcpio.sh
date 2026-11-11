@@ -9,10 +9,11 @@ fi
 
 
 ############### cpio ############
-chmod -R 777 cpio
 rm -f ventoy.cpio ventoy_x86.cpio ventoy_arm64.cpio ventoy_mips64.cpio 
 
 cp -a cpio	cpio_tmp
+chmod -R 777 cpio_tmp
+cp -a vtloopex.cpio cpio_tmp/ventoy/
 
 cd cpio_tmp
 rm -f init
@@ -42,8 +43,8 @@ rm -rf cpio_tmp
 
 
 ########## cpio_x86 ##############
-chmod -R 777 cpio_x86
 cp -a cpio_x86	cpio_tmp
+chmod -R 777 cpio_tmp
 
 cd cpio_tmp/ventoy
 
@@ -79,8 +80,8 @@ rm -rf cpio_tmp
 
 
 ########## cpio_arm64 ##############
-chmod -R 777 cpio_arm64
 cp -a cpio_arm64	cpio_tmp
+chmod -R 777 cpio_tmp
 cp -a cpio_x86/ventoy/tool/*.sh cpio_tmp/ventoy/tool/
 
 cd cpio_tmp/ventoy
@@ -111,8 +112,8 @@ rm -rf cpio_tmp
 
 
 ########## cpio_mips64 ##############
-chmod -R 777 cpio_mips64
 cp -a cpio_mips64	cpio_tmp
+chmod -R 777 cpio_tmp
 cp -a cpio_x86/ventoy/tool/*.sh cpio_tmp/ventoy/tool/
 
 cd cpio_tmp/ventoy
