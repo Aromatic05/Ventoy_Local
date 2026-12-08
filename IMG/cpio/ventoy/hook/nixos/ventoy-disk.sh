@@ -18,7 +18,11 @@ if [ "$vtdiskname" = "unknown" ]; then
     exit 0
 fi
 
-ventoy_udev_disk_common_hook "${vtdiskname#/dev/}2" 'noreplace'
+vtIsoPartDevice=$(get_ventoy_iso_part_device "$vtdiskname")
+if ! ventoy_udev_disk_common_hook "${vtIsoPartDevice#/dev/}" 'noreplace'; then
+    vtlog "ventoy_udev_disk_common_hook failed for $vtIsoPartDevice"
+    exit 1
+fi
 set_ventoy_hook_finish
 
 rm -f /dev/mapper/ventoy

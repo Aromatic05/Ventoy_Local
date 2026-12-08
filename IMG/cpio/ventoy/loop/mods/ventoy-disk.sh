@@ -17,19 +17,19 @@ fi
 
 mkdir -p $VTOY_PATH/mnt/fuse $VTOY_PATH/mnt/iso $VTOY_PATH/mnt/squashfs
 
-vtoydm -p -f $VTOY_PATH/ventoy_image_map -d $vtdiskname > $VTOY_PATH/ventoy_dm_table
+vtIsoPartDevice=$(get_ventoy_iso_part_device "$vtdiskname")
+if ! vtoydm -p -f $VTOY_PATH/ventoy_image_map -d $vtdiskname > $VTOY_PATH/ventoy_dm_table; then
+    vtlog "vtoydm failed for $vtdiskname"
+    PATH=$VTPATH_OLD
+    exit 1
+fi
 vtoy_fuse_iso -f $VTOY_PATH/ventoy_dm_table -m $VTOY_PATH/mnt/fuse -w
 
 vfree=$(losetup -f)
 losetup -P $vfree $VTOY_PATH/mnt/fuse/ventoy.iso
 
-if echo $vtdiskname | egrep -q "nvme|mmc|nbd"; then
-    rm -f ${vtdiskname}p1
-    cp -a ${vfree}p1 ${vtdiskname}p1
-else
-    rm -f ${vtdiskname}1
-    cp -a ${vfree}p1 ${vtdiskname}1
-fi
+rm -f "$vtIsoPartDevice"
+cp -a ${vfree}p1 "$vtIsoPartDevice"
 
 
 PATH=$VTPATH_OLD
