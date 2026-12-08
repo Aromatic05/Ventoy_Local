@@ -59,6 +59,15 @@ else
     OPT='-a'
 fi
 
+# in case we forgot to build grub
+for i in i386-pc i386-efi arm64-efi mips64el-efi x86_64-efi; do
+    if [ ! -f ./grub/$i/fs.lst ]; then
+        echo "./grub/$i/fs.lst not exist, please build grub first."
+        exit 1
+    fi
+done
+
+
 dos2unix -q ./tool/ventoy_lib.sh
 dos2unix -q ./tool/VentoyWorker.sh
 dos2unix -q ./tool/VentoyGTK.glade
@@ -75,10 +84,17 @@ if ! [ -d $GRUB_DIR ]; then
 fi
 
 
+cd ../BUSYBOX/chmod
+sh build.sh
+cd -
+
+
+
 cd ../IMG
 sh mkloopex.sh
 sh mkcpio.sh
 cd -
+
 
 cd ../Unix
 sh pack_unix.sh
