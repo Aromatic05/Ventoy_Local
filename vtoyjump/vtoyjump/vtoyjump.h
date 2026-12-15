@@ -20,7 +20,9 @@
 #ifndef __VTOYJUMP_H__
 #define __VTOYJUMP_H__
 
+#ifdef _MSC_VER
 #pragma comment( linker, "/subsystem:\"windows\" /entry:\"mainCRTStartup\"" ) 
+#endif
 
 #define SIZE_1MB   (1024 * 1024)
 #define VENTOY_EFI_PART_SIZE   (32 * SIZE_1MB)

@@ -21,12 +21,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <Windows.h>
+#include <windows.h>
 #include <virtdisk.h>
 #include <winioctl.h>
-#include <VersionHelpers.h>
+#include <versionhelpers.h>
 #include "vtoyjump.h"
 #include "fat_filelib.h"
+
+#ifndef ERROR_VIRTDISK_PROVIDER_NOT_FOUND
+#define ERROR_VIRTDISK_PROVIDER_NOT_FOUND 0xC03A0014L
+#endif
 
 static ventoy_os_param g_os_param;
 static ventoy_windows_data g_windows_data;
@@ -641,6 +645,65 @@ static int GetPhyDiskUUID(const char LogicalDrive, UINT8 *UUID, UINT32 *DiskSig,
     return 0;
 }
 
+typedef DWORD (WINAPI *PFN_OpenVirtualDisk)(
+    PVIRTUAL_STORAGE_TYPE VirtualStorageType,
+    PCWSTR Path,
+    VIRTUAL_DISK_ACCESS_MASK VirtualDiskAccessMask,
+    OPEN_VIRTUAL_DISK_FLAG Flags,
+    POPEN_VIRTUAL_DISK_PARAMETERS Parameters,
+    PHANDLE Handle
+);
+
+typedef DWORD (WINAPI *PFN_AttachVirtualDisk)(
+    HANDLE VirtualDiskHandle,
+    PSECURITY_DESCRIPTOR SecurityDescriptor,
+    ATTACH_VIRTUAL_DISK_FLAG Flags,
+    ULONG ProviderSpecificFlags,
+    PATTACH_VIRTUAL_DISK_PARAMETERS Parameters,
+    LPOVERLAPPED Overlapped
+);
+
+typedef DWORD (WINAPI *PFN_GetVirtualDiskPhysicalPath)(
+    HANDLE VirtualDiskHandle,
+    PULONG DiskPathSizeInBytes,
+    PWSTR DiskPath
+);
+
+static PFN_OpenVirtualDisk g_pfnOpenVirtualDisk = NULL;
+static PFN_AttachVirtualDisk g_pfnAttachVirtualDisk = NULL;
+static PFN_GetVirtualDiskPhysicalPath g_pfnGetVirtualDiskPhysicalPath = NULL;
+static BOOL g_VirtDiskApiLoaded = FALSE;
+
+static BOOL VentoyLoadVirtDiskApi(void)
+{
+    HMODULE hMod;
+
+    if (g_VirtDiskApiLoaded)
+    {
+        return (g_pfnOpenVirtualDisk && g_pfnAttachVirtualDisk && g_pfnGetVirtualDiskPhysicalPath);
+    }
+
+    g_VirtDiskApiLoaded = TRUE;
+    hMod = LoadLibraryA("VirtDisk.dll");
+    if (!hMod)
+    {
+        Log("Failed to load VirtDisk.dll, error:%u", LASTERR);
+        return FALSE;
+    }
+
+    g_pfnOpenVirtualDisk = (PFN_OpenVirtualDisk)GetProcAddress(hMod, "OpenVirtualDisk");
+    g_pfnAttachVirtualDisk = (PFN_AttachVirtualDisk)GetProcAddress(hMod, "AttachVirtualDisk");
+    g_pfnGetVirtualDiskPhysicalPath = (PFN_GetVirtualDiskPhysicalPath)GetProcAddress(hMod, "GetVirtualDiskPhysicalPath");
+
+    if (!g_pfnOpenVirtualDisk || !g_pfnAttachVirtualDisk || !g_pfnGetVirtualDiskPhysicalPath)
+    {
+        Log("Failed to resolve VirtDisk.dll exports");
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
 static int VentoyMountAnywhere(HANDLE Handle)
 {
     DWORD Status;
@@ -648,10 +711,15 @@ static int VentoyMountAnywhere(HANDLE Handle)
 
     Log("VentoyMountAnywhere");
 
+    if (!VentoyLoadVirtDiskApi())
+    {
+        return 1;
+    }
+
     memset(&AttachParameters, 0, sizeof(AttachParameters));
     AttachParameters.Version = ATTACH_VIRTUAL_DISK_VERSION_1;
 
-    Status = AttachVirtualDisk(Handle, NULL, ATTACH_VIRTUAL_DISK_FLAG_READ_ONLY | ATTACH_VIRTUAL_DISK_FLAG_PERMANENT_LIFETIME, 0, &AttachParameters, NULL);
+    Status = g_pfnAttachVirtualDisk(Handle, NULL, ATTACH_VIRTUAL_DISK_FLAG_READ_ONLY | ATTACH_VIRTUAL_DISK_FLAG_PERMANENT_LIFETIME, 0, &AttachParameters, NULL);
     if (Status != ERROR_SUCCESS)
     {
         Log("Failed to attach virtual disk ErrorCode:%u", Status);
@@ -675,10 +743,15 @@ int VentoyMountY(HANDLE Handle)
 
     Log("VentoyMountY");
 
+    if (!VentoyLoadVirtDiskApi())
+    {
+        return 1;
+    }
+
     memset(&AttachParameters, 0, sizeof(AttachParameters));
     AttachParameters.Version = ATTACH_VIRTUAL_DISK_VERSION_1;
 
-    Status = AttachVirtualDisk(Handle, NULL, ATTACH_VIRTUAL_DISK_FLAG_READ_ONLY | ATTACH_VIRTUAL_DISK_FLAG_NO_DRIVE_LETTER | ATTACH_VIRTUAL_DISK_FLAG_PERMANENT_LIFETIME, 0, &AttachParameters, NULL);
+    Status = g_pfnAttachVirtualDisk(Handle, NULL, ATTACH_VIRTUAL_DISK_FLAG_READ_ONLY | ATTACH_VIRTUAL_DISK_FLAG_NO_DRIVE_LETTER | ATTACH_VIRTUAL_DISK_FLAG_PERMANENT_LIFETIME, 0, &AttachParameters, NULL);
     if (Status != ERROR_SUCCESS)
     {
         Log("Failed to attach virtual disk ErrorCode:%u", Status);
@@ -689,7 +762,7 @@ int VentoyMountY(HANDLE Handle)
     memset(physicalDriveNameA, 0, sizeof(physicalDriveNameA));
 
     physicalDriveNameSize = MAX_PATH;
-    Status = GetVirtualDiskPhysicalPath(Handle, &physicalDriveNameSize, physicalDriveName);
+    Status = g_pfnGetVirtualDiskPhysicalPath(Handle, &physicalDriveNameSize, physicalDriveName);
     if (Status != ERROR_SUCCESS)
     {
         Log("Failed GetVirtualDiskPhysicalPath ErrorCode:%u", Status);
@@ -769,6 +842,11 @@ int VentoyMountISOByAPI(const char *IsoPath)
 
     Log("VentoyMountISOByAPI <%s>", IsoPath);
 
+    if (!VentoyLoadVirtDiskApi())
+    {
+        return 1;
+    }
+
     if (IsUTF8Encode(IsoPath))
     {
         Log("This is UTF8 encoding");
@@ -784,10 +862,11 @@ int VentoyMountISOByAPI(const char *IsoPath)
     memset(&OpenParameters, 0, sizeof(OpenParameters));
 
     OpenParameters.Version = OPEN_VIRTUAL_DISK_VERSION_1;
+    Status = ERROR_VIRTDISK_PROVIDER_NOT_FOUND;
 
     for (i = 0; i < 10; i++)
     {
-        Status = OpenVirtualDisk(&StorageType, wFilePath, VIRTUAL_DISK_ACCESS_READ, 0, &OpenParameters, &Handle);
+        Status = g_pfnOpenVirtualDisk(&StorageType, wFilePath, VIRTUAL_DISK_ACCESS_READ, 0, &OpenParameters, &Handle);
         if (ERROR_FILE_NOT_FOUND == Status || ERROR_PATH_NOT_FOUND == Status)
         {
             Log("OpenVirtualDisk ErrorCode:%u, now wait and retry...", Status);
@@ -952,13 +1031,114 @@ static CHAR GetIMDiskMountLogicalDrive(const char *suffix)
     return Letter;
 }
 
+static BOOL IsFatBootSector(HANDLE hDrive, UINT64 StartSector)
+{
+    BOOL bRet;
+    DWORD dwSize = 0;
+    UINT8 Sector[512];
+    UINT16 BytesPerSector;
+    LARGE_INTEGER Pos;
+
+    if (StartSector == 0)
+    {
+        return FALSE;
+    }
+
+    Pos.QuadPart = (LONGLONG)StartSector * 512;
+    if (!SetFilePointerEx(hDrive, Pos, NULL, FILE_BEGIN))
+    {
+        return FALSE;
+    }
+
+    bRet = ReadFile(hDrive, Sector, sizeof(Sector), &dwSize, NULL);
+    if (!bRet || dwSize != sizeof(Sector))
+    {
+        return FALSE;
+    }
+
+    if (Sector[510] != 0x55 || Sector[511] != 0xAA)
+    {
+        return FALSE;
+    }
+
+    if (memcmp(Sector + 3, "NTFS    ", 8) == 0 || memcmp(Sector + 3, "EXFAT   ", 8) == 0)
+    {
+        return FALSE;
+    }
+
+    BytesPerSector = (UINT16)(Sector[11] | ((UINT16)Sector[12] << 8));
+    if (BytesPerSector != 512 || Sector[13] == 0)
+    {
+        return FALSE;
+    }
+
+    if (memcmp(Sector + 0x36, "FAT", 3) == 0 || memcmp(Sector + 0x52, "FAT", 3) == 0)
+    {
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+static BOOL IsVentoyFatPartition(HANDLE hDrive, UINT64 StartSector)
+{
+    BOOL found = FALSE;
+    HANDLE oldDrive = g_FatPhyDrive;
+    UINT64 oldStart = g_Part2StartSec;
+    void *flfile = NULL;
+
+    if (!IsFatBootSector(hDrive, StartSector))
+    {
+        return FALSE;
+    }
+
+    g_FatPhyDrive = hDrive;
+    g_Part2StartSec = StartSector;
+
+    fl_init();
+    if (0 == fl_attach_media(VentoyFatDiskRead, NULL))
+    {
+        if (fl_is_dir("/ventoy/imdisk") || fl_is_dir("/ventoy/7z"))
+        {
+            found = TRUE;
+        }
+        else
+        {
+            flfile = fl_fopen("/ventoy/ventoy.cpio", "rb");
+            if (flfile)
+            {
+                fl_fclose(flfile);
+                found = TRUE;
+            }
+        }
+    }
+    fl_shutdown();
+
+    g_FatPhyDrive = oldDrive;
+    g_Part2StartSec = oldStart;
+
+    return found;
+}
+
+static BOOL IsEfiSystemPartitionGuid(const GUID *pGuid)
+{
+    static const GUID EfiSysPartGuid = {
+        0xC12A7328, 0xF81F, 0x11D2, { 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B }
+    };
+    return memcmp(pGuid, &EfiSysPartGuid, sizeof(GUID)) == 0;
+}
+
 UINT64 GetVentoyEfiPartStartSector(HANDLE hDrive)
 {
     BOOL bRet;
     DWORD dwSize;
+    UINT32 i;
+    UINT32 PartCount;
     MBR_HEAD MBR;
     VTOY_GPT_INFO *pGpt = NULL;
     UINT64 StartSector = 0;
+    UINT64 EspFallback = 0;
+    UINT64 FatFallback = 0;
 
     SetFilePointer(hDrive, 0, NULL, FILE_BEGIN);
 
@@ -967,7 +1147,7 @@ UINT64 GetVentoyEfiPartStartSector(HANDLE hDrive)
 
     if ((!bRet) || (dwSize != sizeof(MBR)))
     {
-        0;
+        return 0;
     }
 
     if (MBR.PartTbl[0].FsFlag == 0xEE)
@@ -985,16 +1165,91 @@ UINT64 GetVentoyEfiPartStartSector(HANDLE hDrive)
         if ((!bRet) || (dwSize != sizeof(VTOY_GPT_INFO)))
         {
             Log("Failed to read gpt info %d %u %d", bRet, dwSize, LASTERR);
+            free(pGpt);
             return 0;
         }
 
-        StartSector = pGpt->PartTbl[1].StartLBA;
+        if (memcmp(pGpt->Head.Signature, "EFI PART", 8) == 0)
+        {
+            PartCount = pGpt->Head.PartTblTotNum;
+            if (PartCount > 128)
+            {
+                PartCount = 128;
+            }
+
+            for (i = 0; i < PartCount; i++)
+            {
+                UINT64 PartStart = pGpt->PartTbl[i].StartLBA;
+                if (PartStart == 0 || pGpt->PartTbl[i].LastLBA < PartStart)
+                {
+                    continue;
+                }
+
+                if (IsVentoyFatPartition(hDrive, PartStart))
+                {
+                    Log("Found Ventoy runtime FAT partition at GPT part %u (LBA %llu)", i + 1, PartStart);
+                    StartSector = PartStart;
+                    break;
+                }
+
+                if (EspFallback == 0 && IsEfiSystemPartitionGuid(&pGpt->PartTbl[i].PartType) &&
+                    IsFatBootSector(hDrive, PartStart))
+                {
+                    EspFallback = PartStart;
+                }
+                else if (FatFallback == 0 && IsFatBootSector(hDrive, PartStart))
+                {
+                    FatFallback = PartStart;
+                }
+            }
+        }
+
+        if (StartSector == 0)
+        {
+            if (EspFallback != 0)
+            {
+                StartSector = EspFallback;
+            }
+            else if (FatFallback != 0)
+            {
+                StartSector = FatFallback;
+            }
+            else
+            {
+                StartSector = pGpt->PartTbl[1].StartLBA;
+            }
+        }
+
         free(pGpt);
     }
     else
     {
         Log("MBR partition style");
-        StartSector = MBR.PartTbl[1].StartSectorId;
+        for (i = 0; i < 4; i++)
+        {
+            UINT64 PartStart = MBR.PartTbl[i].StartSectorId;
+            if (MBR.PartTbl[i].FsFlag == 0 || PartStart == 0 || MBR.PartTbl[i].SectorCount == 0)
+            {
+                continue;
+            }
+
+            if (IsVentoyFatPartition(hDrive, PartStart))
+            {
+                Log("Found Ventoy runtime FAT partition at MBR part %u (LBA %llu)", i + 1, PartStart);
+                StartSector = PartStart;
+                break;
+            }
+
+            if (FatFallback == 0 && IsFatBootSector(hDrive, PartStart))
+            {
+                FatFallback = PartStart;
+            }
+        }
+
+        if (StartSector == 0)
+        {
+            StartSector = FatFallback ? FatFallback : MBR.PartTbl[1].StartSectorId;
+        }
     }
 
     Log("GetVentoyEfiPart StartSector: %llu", StartSector);
@@ -2121,6 +2376,45 @@ static int ProcessUnattendedInstallation(const char *script, DWORD PhyDrive)
     return 0;
 }
 
+typedef DWORD (WINAPI *PFN_GetFileVersionInfoSizeA)(LPCSTR lptstrFilename, LPDWORD lpdwHandle);
+typedef BOOL (WINAPI *PFN_GetFileVersionInfoA)(LPCSTR lptstrFilename, DWORD dwHandle, DWORD dwLen, LPVOID lpData);
+typedef BOOL (WINAPI *PFN_VerQueryValueA)(LPCVOID pBlock, LPCSTR lpSubBlock, LPVOID *lplpBuffer, PUINT puLen);
+
+static PFN_GetFileVersionInfoSizeA g_pfnGetFileVersionInfoSizeA = NULL;
+static PFN_GetFileVersionInfoA g_pfnGetFileVersionInfoA = NULL;
+static PFN_VerQueryValueA g_pfnVerQueryValueA = NULL;
+static BOOL g_VersionApiLoaded = FALSE;
+
+static BOOL VentoyLoadVersionApi(void)
+{
+    HMODULE hMod;
+
+    if (g_VersionApiLoaded)
+    {
+        return (g_pfnGetFileVersionInfoSizeA && g_pfnGetFileVersionInfoA && g_pfnVerQueryValueA);
+    }
+
+    g_VersionApiLoaded = TRUE;
+    hMod = LoadLibraryA("Version.dll");
+    if (!hMod)
+    {
+        Log("Failed to load Version.dll, error:%u", LASTERR);
+        return FALSE;
+    }
+
+    g_pfnGetFileVersionInfoSizeA = (PFN_GetFileVersionInfoSizeA)GetProcAddress(hMod, "GetFileVersionInfoSizeA");
+    g_pfnGetFileVersionInfoA = (PFN_GetFileVersionInfoA)GetProcAddress(hMod, "GetFileVersionInfoA");
+    g_pfnVerQueryValueA = (PFN_VerQueryValueA)GetProcAddress(hMod, "VerQueryValueA");
+
+    if (!g_pfnGetFileVersionInfoSizeA || !g_pfnGetFileVersionInfoA || !g_pfnVerQueryValueA)
+    {
+        Log("Failed to resolve Version.dll exports");
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
 static int VentoyGetFileVersion(const CHAR *FilePath, UINT16 *pMajor, UINT16 *pMinor, UINT16 *pBuild, UINT16 *pRevision)
 {
     int ret = 1;
@@ -2133,7 +2427,12 @@ static int VentoyGetFileVersion(const CHAR *FilePath, UINT16 *pMajor, UINT16 *pM
 
     Log("Get file version for <%s>", FilePath);
 
-    dwSize = GetFileVersionInfoSizeA(FilePath, &dwHandle);
+    if (!VentoyLoadVersionApi())
+    {
+        goto End;
+    }
+
+    dwSize = g_pfnGetFileVersionInfoSizeA(FilePath, &dwHandle);
     if (0 == dwSize)
     {
         Log("Failed to get file version info size: %u", LASTERR);
@@ -2147,13 +2446,13 @@ static int VentoyGetFileVersion(const CHAR *FilePath, UINT16 *pMajor, UINT16 *pM
         goto End;
     }
 
-    if (FALSE == GetFileVersionInfoA(FilePath, dwHandle, dwSize, Buffer))
+    if (FALSE == g_pfnGetFileVersionInfoA(FilePath, dwHandle, dwSize, Buffer))
     {
         Log("Failed to get file version info : %u", LASTERR);
         goto End;
     }
 
-    if (VerQueryValueA(Buffer, "\\", (LPVOID)&VerInfo, &VerLen) && VerLen != 0)
+    if (g_pfnVerQueryValueA(Buffer, "\\", (LPVOID *)&VerInfo, &VerLen) && VerLen != 0)
     {
         if (VerInfo->dwSignature == VS_FFI_SIGNATURE)
         {

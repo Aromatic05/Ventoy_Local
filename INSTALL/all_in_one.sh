@@ -38,6 +38,10 @@ bash buildedk.sh >> $LOG 2>&1 || exit 1
 cd $VTOY_PATH/VtoyTool
 sh build.sh || exit 1
 
+cilog "build vtoyjump ..."
+cd $VTOY_PATH/vtoyjump
+sh build.sh >> $LOG 2>&1 || exit 1
+
 #cd $VTOY_PATH/vtoycli/fat_io_lib
 #sh buildlib.sh
 
