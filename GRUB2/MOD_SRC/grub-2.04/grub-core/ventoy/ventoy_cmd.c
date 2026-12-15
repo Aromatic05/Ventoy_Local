@@ -3079,16 +3079,55 @@ int ventoy_get_disk_guid(const char *filename, grub_uint8_t *guid, grub_uint8_t 
     disk = grub_disk_open(pos);
     if (disk)
     {
+        grub_uint8_t empty_guid[16];
+        grub_uint8_t gpt_hdr[0x48];
+        grub_disk_addr_t gpt_sector = 1;
+
+        grub_memset(empty_guid, 0, sizeof(empty_guid));
+
         if (grub_disk_read(disk, 0, 0x180, 16, guid) != GRUB_ERR_NONE)
         {
             grub_memset(guid, 0, 16);
+            grub_errno = GRUB_ERR_NONE;
             result = 1;
         }
         if (grub_disk_read(disk, 0, 0x1b8, 4, signature) != GRUB_ERR_NONE)
         {
             grub_memset(signature, 0, 4);
+            grub_errno = GRUB_ERR_NONE;
             result = 1;
         }
+
+        if (grub_memcmp(guid, empty_guid, 16) == 0)
+        {
+            if (disk->log_sector_size > GRUB_DISK_SECTOR_BITS)
+            {
+                gpt_sector = (grub_disk_addr_t)1ULL << (disk->log_sector_size - GRUB_DISK_SECTOR_BITS);
+            }
+
+            if (grub_disk_read(disk, gpt_sector, 0, sizeof(gpt_hdr), gpt_hdr) == GRUB_ERR_NONE &&
+                grub_memcmp(gpt_hdr, "EFI PART", 8) == 0 &&
+                grub_memcmp(gpt_hdr + 0x38, empty_guid, 16) != 0)
+            {
+                grub_memcpy(guid, gpt_hdr + 0x38, 16);
+            }
+            else
+            {
+                grub_errno = GRUB_ERR_NONE;
+                if (gpt_sector != 1 &&
+                    grub_disk_read(disk, 1, 0, sizeof(gpt_hdr), gpt_hdr) == GRUB_ERR_NONE &&
+                    grub_memcmp(gpt_hdr, "EFI PART", 8) == 0 &&
+                    grub_memcmp(gpt_hdr + 0x38, empty_guid, 16) != 0)
+                {
+                    grub_memcpy(guid, gpt_hdr + 0x38, 16);
+                }
+                else
+                {
+                    grub_errno = GRUB_ERR_NONE;
+                }
+            }
+        }
+
         grub_disk_close(disk);
     }
     else

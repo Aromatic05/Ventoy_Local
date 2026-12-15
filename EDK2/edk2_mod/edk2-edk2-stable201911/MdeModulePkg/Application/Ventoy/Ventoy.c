@@ -529,6 +529,8 @@ STATIC EFI_STATUS EFIAPI ventoy_find_iso_disk(IN EFI_HANDLE ImageHandle)
     UINT8 *pBuffer = NULL;
     UINT8 EmptyGuid[16] = {0};
     UINT8 EmptySignature[4] = {0};
+    UINT8 DiskGuid[16];
+    UINT8 DiskSig[4];
     UINTN GuidMatches = 0;
     UINTN SignatureMatches = 0;
     UINTN SizeMatches = 0;
@@ -595,13 +597,28 @@ STATIC EFI_STATUS EFIAPI ventoy_find_iso_disk(IN EFI_HANDLE ImageHandle)
             continue;
         }
 
-        if (CheckGuid && CompareMem(g_chain->os_param.vtoy_disk_guid, pBuffer + 0x180, 16) == 0)
+        CopyMem(DiskGuid, pBuffer + 0x180, 16);
+        CopyMem(DiskSig, pBuffer + 0x1B8, 4);
+
+        if (CheckGuid && CompareMem(DiskGuid, EmptyGuid, 16) == 0 && pBlockIo->Media->LastBlock >= 1)
+        {
+            Status = pBlockIo->ReadBlocks(pBlockIo, pBlockIo->Media->MediaId, 1,
+                                         pBlockIo->Media->BlockSize, pBuffer);
+            if (!EFI_ERROR(Status) &&
+                CompareMem(pBuffer, "EFI PART", 8) == 0 &&
+                CompareMem(pBuffer + 0x38, EmptyGuid, 16) != 0)
+            {
+                CopyMem(DiskGuid, pBuffer + 0x38, 16);
+            }
+        }
+
+        if (CheckGuid && CompareMem(g_chain->os_param.vtoy_disk_guid, DiskGuid, 16) == 0)
         {
             GuidHandle = Handles[i];
             GuidBlockIo = pBlockIo;
             GuidMatches++;
         }
-        if (CheckSignature && CompareMem(g_chain->os_param.vtoy_disk_signature, pBuffer + 0x1B8, 4) == 0)
+        if (CheckSignature && CompareMem(g_chain->os_param.vtoy_disk_signature, DiskSig, 4) == 0)
         {
             SignatureHandle = Handles[i];
             SignatureBlockIo = pBlockIo;

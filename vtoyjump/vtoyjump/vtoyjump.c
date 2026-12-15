@@ -587,8 +587,12 @@ static int GetPhyDiskUUID(const char LogicalDrive, UINT8 *UUID, UINT32 *DiskSig,
     DWORD dwSize;
     HANDLE Handle;
     VOLUME_DISK_EXTENTS DiskExtents;
+    DISK_GEOMETRY DiskGeo;
+    DWORD SectorSize = 512;
+    DWORD ReadLen = 1024;
+    UINT8 *SectorBuf = NULL;
+    UINT8 EmptyGuid[16] = { 0 };
     CHAR PhyPath[128];
-    UINT8 SectorBuf[512];
 
     Log("GetPhyDiskUUID %C", LogicalDrive);
 
@@ -628,9 +632,25 @@ static int GetPhyDiskUUID(const char LogicalDrive, UINT8 *UUID, UINT32 *DiskSig,
         return 1;
     }
 
-    if (!ReadFile(Handle, SectorBuf, sizeof(SectorBuf), &dwSize, NULL))
+    if (DeviceIoControl(Handle, IOCTL_DISK_GET_DRIVE_GEOMETRY, NULL, 0,
+                        &DiskGeo, sizeof(DiskGeo), (LPDWORD)&dwSize, NULL) &&
+        DiskGeo.BytesPerSector >= 512 && DiskGeo.BytesPerSector <= 65536)
+    {
+        SectorSize = DiskGeo.BytesPerSector;
+    }
+
+    ReadLen = SectorSize * 2;
+    SectorBuf = (UINT8 *)malloc(ReadLen);
+    if (!SectorBuf)
+    {
+        CloseHandle(Handle);
+        return 1;
+    }
+
+    if (!ReadFile(Handle, SectorBuf, ReadLen, &dwSize, NULL) || dwSize < SectorSize)
     {
         Log("ReadFile failed, dwSize:%u  error:%u", dwSize, GetLastError());
+        free(SectorBuf);
         CloseHandle(Handle);
         return 1;
     }
@@ -641,6 +661,16 @@ static int GetPhyDiskUUID(const char LogicalDrive, UINT8 *UUID, UINT32 *DiskSig,
         memcpy(DiskSig, SectorBuf + 0x1B8, 4);
     }
 
+    if (memcmp(UUID, EmptyGuid, 16) == 0 && dwSize >= SectorSize + 0x48)
+    {
+        UINT8 *GptHdr = SectorBuf + SectorSize;
+        if (memcmp(GptHdr, "EFI PART", 8) == 0 && memcmp(GptHdr + 0x38, EmptyGuid, 16) != 0)
+        {
+            memcpy(UUID, GptHdr + 0x38, 16);
+        }
+    }
+
+    free(SectorBuf);
     CloseHandle(Handle);
     return 0;
 }

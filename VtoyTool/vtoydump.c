@@ -159,6 +159,9 @@ static int vtoy_get_disk_guid(const char *diskname, uint8_t *vtguid, uint8_t *vt
 {
     int i = 0;
     int fd = 0;
+    int sector_size = 512;
+    uint8_t empty_guid[16] = {0};
+    uint8_t gpt_hdr[0x48];
     char devdisk[128] = {0};
 
     snprintf(devdisk, sizeof(devdisk) - 1, "/dev/%s", diskname);
@@ -174,6 +177,29 @@ static int vtoy_get_disk_guid(const char *diskname, uint8_t *vtguid, uint8_t *vt
             memset(vtsig, 0, 4);
             close(fd);
             return 1;
+        }
+
+        if (memcmp(vtguid, empty_guid, 16) == 0)
+        {
+#ifdef BLKSSZGET
+            if (ioctl(fd, BLKSSZGET, &sector_size) != 0 || sector_size < 512)
+            {
+                sector_size = 512;
+            }
+#endif
+            if (pread(fd, gpt_hdr, sizeof(gpt_hdr), (off_t)sector_size) == sizeof(gpt_hdr) &&
+                memcmp(gpt_hdr, "EFI PART", 8) == 0 &&
+                memcmp(gpt_hdr + 0x38, empty_guid, 16) != 0)
+            {
+                memcpy(vtguid, gpt_hdr + 0x38, 16);
+            }
+            else if (sector_size != 512 &&
+                     pread(fd, gpt_hdr, sizeof(gpt_hdr), (off_t)512) == sizeof(gpt_hdr) &&
+                     memcmp(gpt_hdr, "EFI PART", 8) == 0 &&
+                     memcmp(gpt_hdr + 0x38, empty_guid, 16) != 0)
+            {
+                memcpy(vtguid, gpt_hdr + 0x38, 16);
+            }
         }
         close(fd);
 
